@@ -122,10 +122,16 @@ So a secret that doesn't need the human never blocks on the human.
 
 ## using a secret (never prints it)
 
+Without positional names, every sync target (including scheduled runs) skips the default
+Bitwarden credentials, KeePass and LastPass master passwords, `hush-backup-key` and the name
+in `HUSH_BACKUP_KEY` if set for that process. For custom names from other jobs, use
+`--exclude` or name only the entries to sync. Naming a secret explicitly bypasses the bulk
+filter, not the destination's own exclusions. Existing copies are not deleted.
+
 ```
 hush run NAME=VAR [N2=V2 ...] -- <cmd>   # fetch into env vars, exec <cmd> (value only in the child)
 hush pipe <name> -- <cmd>                # stream the value to <cmd>'s stdin
-hush sync lastpass [name ...]            # upsert selected names, or all names when omitted
+hush sync lastpass [name ...]            # upsert selected names, or bulk sync when omitted
 hush sync lastpass --exclude <name>       # keep a local-only name out of bulk sync; repeatable
 hush sync keepass --database <file.kdbx> --db-secret <name> [name ...]
 hush sync bitwarden [name ...]           # requires an unlocked BW_SESSION
@@ -145,7 +151,7 @@ in:
 
 ```
 hush sync lastpass --dry-run                  # validate login, list destinations, read no values
-hush sync lastpass                            # all names -> LastPass hush/<name>
+hush sync lastpass                            # bulk sync -> LastPass hush/<name>
 hush sync lastpass --group team/secrets foo   # selected name -> team/secrets/foo
 hush sync lastpass --exclude local-only       # bulk sync except explicitly local names
 ```
@@ -184,7 +190,7 @@ hush sync keepass --database /path/to/hush.kdbx \
   --db-secret hush-keepass-master-password --dry-run
 ```
 
-`--init` refuses overwrite. Omit names to sync every secret except the database-password secret,
+`--init` refuses overwrite. The database-password secret is always excluded. Omit names for bulk sync,
 use positional names for a subset, and repeat `--exclude <name>` for local-only values. Writes go to
 the password field under group `hush`. Values and the KDBX password travel only over stdin. Missing
 entries are created, unique entries are updated, duplicates fail closed, and multiline values are
@@ -238,7 +244,7 @@ or argv. The core uses Bash plus Node. Scheduling currently targets macOS launch
 
 For Azure Key Vault, use `hush sync azurekv --vault <name> --dry-run [name ...]`, then the same
 command without `--dry-run` for an authorized copy. It uses the existing `az login` and Node 18+.
-Omit names for all secrets, or repeat `--exclude <name>`. Names must already be lowercase
+Omit names for bulk sync, or repeat `--exclude <name>`. Names must already be lowercase
 letters, digits and hyphens (1-127 characters). No lossy renaming is performed.
 The helper compares remote values internally and writes only missing or changed secrets. It uses
 Azure CLI for auth and HTTPS for the values, keeping them off argv and disk. No cursor is stored.
