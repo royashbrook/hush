@@ -25,7 +25,8 @@ try {
   put('security', `#!/usr/bin/env node
 const args = process.argv.slice(2);
 if (args[0] === 'dump-keychain') {
-  for (const name of ['test-a', 'test-b', 'local-only']) console.log('    "svce"<blob>="hush:' + name + '"');
+  const protectedNames = ['bitwarden-client-id', 'bitwarden-client-secret', 'bitwarden-master-password', 'hush-keepass-master-password', 'hush-lastpass-master-password', 'hush-backup-key'];
+  for (const name of ['test-a', 'test-b', 'local-only', ...protectedNames]) console.log('    "svce"<blob>="hush:' + name + '"');
 } else if (args[0] === 'find-generic-password') {
   if (args[args.indexOf('-s') + 1].endsWith(':absent')) process.exit(44);
   if (args.includes('-w')) {

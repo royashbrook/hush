@@ -77,7 +77,7 @@ hush set my-vendor-token --gui                # force the dialog (or --tty / --p
 hush mint app-operator-key                    # generate + store a random one
 hush run TOKEN=my-vendor-token -- some-cmd    # inject into a command, never printed
 hush sync lastpass --dry-run                  # preview a one-way LastPass sync
-hush sync lastpass                            # upsert every name under LastPass group "hush"
+hush sync lastpass                            # bulk sync under LastPass group "hush"
 hush sync keepass --database vault.kdbx --db-secret keepass-password --dry-run
 hush sync bitwarden --dry-run                 # requires an unlocked BW_SESSION
 hush list                                     # names only, never values
@@ -94,6 +94,18 @@ genuinely separate store, not per-project. Need to fix an existing name? `hush r
 moves the value internally (never re-asked, never printed). Full docs + the portable contract:
 [SKILL.md](SKILL.md).
 
+## bulk sync
+
+Omitting names selects a bulk sync, including in scheduled jobs. All four targets skip
+`bitwarden-client-id`, `bitwarden-client-secret`, `bitwarden-master-password`,
+`hush-keepass-master-password`, `hush-lastpass-master-password` and `hush-backup-key`.
+They also skip the name in `HUSH_BACKUP_KEY` if set in the sync process.
+
+This is a name filter. A custom credential name in a different job is not visible here.
+Exclude it with `--exclude` or schedule only the names you want. Explicit names still follow
+the destination's own exclusions. Sync never removes existing copies. The encrypted backup
+and `hush list` are unchanged.
+
 ## sync to LastPass
 
 Install and log into the official LastPass CLI once, then preview and run the sync:
@@ -102,7 +114,7 @@ Install and log into the official LastPass CLI once, then preview and run the sy
 brew install lastpass-cli                     # macOS
 lpass login you@example.com
 hush sync lastpass --dry-run                  # names + destinations only, no values fetched
-hush sync lastpass                            # all names -> hush/<name>
+hush sync lastpass                            # bulk sync -> hush/<name>
 hush sync lastpass --group team/secrets api-key deploy-key
 hush sync lastpass --exclude local-only       # repeat to keep local-only names out of bulk sync
 ```
@@ -263,7 +275,7 @@ The underlying command can also be used inside any already-unlocked Bitwarden CL
 
 ~~~sh
 hush sync bitwarden --dry-run
-hush sync bitwarden                         # all non-auth secrets -> folder hush
+hush sync bitwarden                         # bulk sync -> folder hush
 hush sync bitwarden --folder backups api-key deploy-key
 hush sync bitwarden --exclude local-only
 ~~~
@@ -289,7 +301,7 @@ hush sync azurekv --vault example-vault --exclude local-only
 ```
 
 Uses the existing Azure CLI login and Node 18+. No new credential or scheduler is installed.
-Omit names to select all local secrets, or repeat `--exclude` to leave names local.
+Omit names for bulk sync. Repeat `--exclude` to leave additional names local.
 Names must already use 1-127 lowercase letters, digits or hyphens. Hush refuses other names
 instead of changing underscores or case and accidentally overwriting a different backup.
 

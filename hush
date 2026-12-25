@@ -143,6 +143,33 @@ b_list() {
   esac
 }
 
+# All targets, including scheduled jobs, select names before fetching values.
+select_sync_names() {
+  local name excluded
+  local selected=()
+  local bw_auth=(bitwarden-client-id bitwarden-client-secret bitwarden-master-password)
+  if [ "${#names[@]}" -eq 0 ]; then
+    excludes+=("${bw_auth[@]}" hush-keepass-master-password hush-lastpass-master-password hush-backup-key)
+    if [ -n "${HUSH_BACKUP_KEY:-}" ]; then excludes+=("$HUSH_BACKUP_KEY"); fi
+    while IFS= read -r name; do [ -n "$name" ] && names+=("$name"); done < <(b_list)
+    [ "${#names[@]}" -gt 0 ] || die "sync $target: no hush secrets found in namespace '$NS'"
+  elif [ "$target" = bitwarden ]; then
+    excludes+=("${bw_auth[@]}")
+  fi
+
+  for name in "${names[@]}"; do
+    if [ "${#excludes[@]}" -gt 0 ]; then
+      for excluded in "${excludes[@]}"; do [ "$name" = "$excluded" ] && continue 2; done
+    fi
+    selected+=("$name")
+  done
+  if [ "${#selected[@]}" -eq 0 ]; then
+    printf 'hush: no %s sync candidates remain after exclusions.\n' "$1"
+    exit 0
+  fi
+  names=("${selected[@]}")
+}
+
 # Collect a value WITHOUT echoing it. The agent-collaborative path: the AGENT runs `hush set <name>`,
 # this pops a GUI paste dialog on the USER's screen, the user pastes there (never leaving the chat),
 # and the command blocks until they do. Order (auto): a real pipe WITH A VALUE (scripts/CI) -> GUI
@@ -225,17 +252,18 @@ hush — a secret store for AI agents. values are never printed.
                                    inject all secrets from a .hush manifest (ENVVAR=secret-name
                                    lines, optional first line ns=<namespace>), then exec <cmd>
   hush pipe <name> -- <cmd...>     stream the value to <cmd>'s stdin (e.g. wrangler secret put)
+  Bulk sync (no names) skips default vault credentials and the backup key on every target.
   hush sync lastpass [options] [name ...]
-                                   upsert selected secrets into LastPass password fields. with no
-                                   names, sync all. options: --group <path> (default: hush),
+                                   upsert selected secrets into LastPass password fields.
+                                   options: --group <path> (default: hush),
                                    --exclude <name> (repeatable), --dry-run
   hush sync keepass --database <file.kdbx> --db-secret <name> [options] [name ...]
-                                   upsert selected secrets into a KeePassXC database. with no names,
-                                   sync all except the database-password secret. options: --init,
+                                   upsert selected secrets into a KeePassXC database.
+                                   always skip the database-password secret. options: --init,
                                    --group <name> (default: hush), --exclude <name>, --dry-run
   hush sync bitwarden [options] [name ...]
                                    upsert selected secrets into Bitwarden login-password fields.
-                                   requires an unlocked BW_SESSION. with no names, sync all except
+                                   requires an unlocked BW_SESSION. always skip default Bitwarden
                                    auth secrets. options: --folder <name> (default: hush),
                                    --exclude <name> (repeatable), --dry-run
   hush sync azurekv --vault <name> [options] [name ...]
@@ -401,24 +429,7 @@ case "$cmd" in
     command -v "$lpass" >/dev/null 2>&1 || die "sync lastpass: '$lpass' is required (install lastpass-cli, then run: lpass login <email>)"
     "$lpass" status --quiet --color=never >/dev/null 2>&1 || die "sync lastpass: LastPass is not logged in (run: lpass login <email>)"
 
-    if [ "${#names[@]}" -eq 0 ]; then
-      while IFS= read -r name; do [ -n "$name" ] && names+=("$name"); done < <(b_list)
-    fi
-    [ "${#names[@]}" -gt 0 ] || die "sync lastpass: no hush secrets found in namespace '$NS'"
-
-    selected=()
-    for name in "${names[@]}"; do
-      skip=0
-      if [ "${#excludes[@]}" -gt 0 ]; then
-        for excluded in "${excludes[@]}"; do [ "$name" = "$excluded" ] && skip=1; done
-      fi
-      [ "$skip" -eq 1 ] || selected+=("$name")
-    done
-    if [ "${#selected[@]}" -eq 0 ]; then
-      printf 'hush: no LastPass sync candidates remain after exclusions.\n'
-      exit 0
-    fi
-    names=("${selected[@]}")
+    select_sync_names LastPass
 
     # Validate every local name before the first remote write. This catches selection mistakes
     # without leaving a half-updated LastPass vault. Values are fetched only at the write boundary.
@@ -495,25 +506,8 @@ case "$cmd" in
         [ -f "$database" ] || die "sync keepass: database not found at '$database' (use --init to create it)"
       fi
 
-      if [ "${#names[@]}" -eq 0 ]; then
-        while IFS= read -r name; do [ -n "$name" ] && names+=("$name"); done < <(b_list)
-      fi
-      [ "${#names[@]}" -gt 0 ] || die "sync keepass: no hush secrets found in namespace '$NS'"
-
-      selected=()
-      for name in "${names[@]}"; do
-        skip=0
-        [ "$name" = "$db_secret" ] && skip=1
-        if [ "${#excludes[@]}" -gt 0 ]; then
-          for excluded in "${excludes[@]}"; do [ "$name" = "$excluded" ] && skip=1; done
-        fi
-        [ "$skip" -eq 1 ] || selected+=("$name")
-      done
-      if [ "${#selected[@]}" -eq 0 ]; then
-        printf 'hush: no KeePass sync candidates remain after exclusions.\n'
-        exit 0
-      fi
-      names=("${selected[@]}")
+      excludes+=("$db_secret")
+      select_sync_names KeePass
 
       for name in "${names[@]}"; do
         [ -n "$name" ] || die "sync keepass: secret names cannot be empty"
@@ -602,20 +596,8 @@ case "$cmd" in
         esac
       done
       [[ "$vault" =~ ^[a-zA-Z][a-zA-Z0-9-]{1,22}[a-zA-Z0-9]$ ]] || die "sync azurekv: --vault needs a vault name, not a URL"
-      if [ "${#names[@]}" -eq 0 ]; then
-        while IFS= read -r name; do [ -n "$name" ] && names+=("$name"); done < <(b_list)
-      fi
-      [ "${#names[@]}" -gt 0 ] || die "sync azurekv: no hush secrets found in namespace '$NS'"
-      selected=()
+      select_sync_names Azure
       for name in "${names[@]}"; do
-        skip=0
-        if [ "${#excludes[@]}" -gt 0 ]; then
-          for excluded in "${excludes[@]}"; do [ "$name" = "$excluded" ] && skip=1; done
-        fi
-        [ "$skip" -eq 1 ] || selected+=("$name")
-      done
-      [ "${#selected[@]}" -gt 0 ] || { printf 'hush: no Azure sync candidates remain after exclusions.\n'; exit 0; }
-      for name in "${selected[@]}"; do
         # No case-folding or underscore substitution: two local names must never alias one backup.
         [[ "$name" =~ ^[a-z0-9-]{1,127}$ ]] || die "sync azurekv: names must be 1-127 lowercase letters, digits or hyphens (rename locally first)"
         b_exists "$name" || die "sync azurekv: no secret named '$name' (try: hush list)"
@@ -626,13 +608,13 @@ case "$cmd" in
       case "$suffix" in .vault.azure.net|.vault.azure.cn|.vault.usgovcloudapi.net) ;; *) die "sync azurekv: unsupported Azure Key Vault cloud" ;; esac
       "$az" account show --query id -o tsv >/dev/null 2>&1 || die "sync azurekv: Azure is not logged in (run: az login)"
       if [ "$dry_run" -eq 1 ]; then
-        for name in "${selected[@]}"; do printf 'hush: would compare and sync %s -> Azure %s/%s (not uploaded).\n' "$name" "$vault" "$name"; done
+        for name in "${names[@]}"; do printf 'hush: would compare and sync %s -> Azure %s/%s (not uploaded).\n' "$name" "$vault" "$name"; done
         exit 0
       fi
       __token="$("$az" account get-access-token --resource "https://${suffix#.}" --query accessToken -o tsv 2>/dev/null)" || die "sync azurekv: Azure token failed (check az login)"
       __token="${__token%$'\r'}"
       [ -n "$__token" ] || die "sync azurekv: Azure returned no access token"
-      for name in "${selected[@]}"; do
+      for name in "${names[@]}"; do
         b_fetch "$name" __val
         if ! printf '%s' "$__val" | NODE_DEBUG= HUSH_AZURE_TOKEN="$__token" "$node" "$HERE/helpers/hush-azure-sync.mjs" "$vault$suffix" "$name"; then
           unset __val __token
@@ -643,7 +625,6 @@ case "$cmd" in
       unset __token
     else
       folder="hush"; dry_run=0; names=(); excludes=()
-      auth_names=(bitwarden-client-id bitwarden-client-secret bitwarden-master-password)
       while [ $# -gt 0 ]; do
         case "$1" in
           --folder)
@@ -681,25 +662,7 @@ case "$cmd" in
         die "sync bitwarden: vault is not unlocked (set BW_SESSION or use hush-bitwarden-schedule)"
       "$bw" sync >/dev/null 2>&1 || die "sync bitwarden: server sync failed before write"
 
-      if [ "${#names[@]}" -eq 0 ]; then
-        while IFS= read -r name; do [ -n "$name" ] && names+=("$name"); done < <(b_list)
-      fi
-      [ "${#names[@]}" -gt 0 ] || die "sync bitwarden: no hush secrets found in namespace '$NS'"
-
-      selected=()
-      for name in "${names[@]}"; do
-        skip=0
-        for auth_name in "${auth_names[@]}"; do [ "$name" = "$auth_name" ] && skip=1; done
-        if [ "${#excludes[@]}" -gt 0 ]; then
-          for excluded in "${excludes[@]}"; do [ "$name" = "$excluded" ] && skip=1; done
-        fi
-        [ "$skip" -eq 1 ] || selected+=("$name")
-      done
-      if [ "${#selected[@]}" -eq 0 ]; then
-        printf 'hush: no Bitwarden sync candidates remain after exclusions.\n'
-        exit 0
-      fi
-      names=("${selected[@]}")
+      select_sync_names Bitwarden
 
       for name in "${names[@]}"; do
         [ -n "$name" ] || die "sync bitwarden: secret names cannot be empty"

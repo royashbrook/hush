@@ -116,13 +116,23 @@ printf '%s' "$out" | grep -q 'value not read' && ok "dry-run skips fetch" || bad
 [ ! -s "$HUSH_TEST_SECURITY_LOG" ] && ok "dry-run performs no backend fetch" || bad "dry-run fetched a secret"
 
 : > "$HUSH_LPASS_LOG"
+for name in bitwarden-client-id bitwarden-client-secret bitwarden-master-password hush-keepass-master-password hush-lastpass-master-password hush-backup-key; do
+  printf '%s' 'synthetic' | run_hush set "$name" --pipe >/dev/null 2>&1 || exit 1
+done
 listed="$(run_hush list 2>&1)"
+printf '%s\n' "$listed" | grep -qx 'hush-backup-key' && ok "list still shows recovery names" || bad "recovery name missing"
 printf '%s\n' "$listed" | grep -qx 'sync-a' && printf '%s\n' "$listed" | grep -qx 'sync-b' && ok "fake store lists both names" || bad "fake store list mismatch (got: $listed)"
 out="$(run_hush sync lastpass --exclude sync-auth 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && ok "bulk sync with exclusion succeeds" || bad "bulk exclusion failed (got: $out)"
 [ "$(grep -c '^edit ' "$HUSH_LPASS_LOG")" -eq 2 ] && ok "bulk sync selects all non-excluded names" || bad "bulk selection wrong"
 grep -q 'hush/sync-a$' "$HUSH_LPASS_LOG" && grep -q 'hush/sync-b$' "$HUSH_LPASS_LOG" && ok "bulk destinations" || bad "bulk destinations wrong"
 grep -q 'sync-auth$' "$HUSH_LPASS_LOG" && bad "excluded login secret reached LastPass" || ok "excluded login secret stays local"
+grep -Eq 'bitwarden-client|master-password|hush-backup-key' "$HUSH_LPASS_LOG" && bad "bulk synced a protected secret" || ok "auth and recovery names stay local"
+
+out="$(run_hush sync lastpass --dry-run hush-backup-key 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'hush/hush-backup-key' && ok "explicit selection unchanged" || bad "named selection changed"
+out="$(HUSH_BACKUP_KEY=sync-auth run_hush sync lastpass --dry-run --exclude sync-a --exclude sync-b 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'no LastPass sync candidates' && ok "only protected and excluded names is a no-op" || bad "custom backup key selected"
 
 : > "$HUSH_LPASS_LOG"
 out="$(run_hush sync lastpass --exclude sync-auth sync-auth 2>&1)"; rc=$?

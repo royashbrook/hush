@@ -113,6 +113,9 @@ chmod +x "$STUB/uname" "$STUB/security" "$STUB/keepassxc-cli"
 printf '%s' "$HUSH_KEEPASS_DB_EXPECT" | run_hush set kp-db --pipe >/dev/null 2>&1
 printf '%s' "$SENTINEL" | run_hush set sync-a --pipe >/dev/null 2>&1
 run_hush mint sync-b --bytes 4 >/dev/null 2>&1
+for name in bitwarden-client-id bitwarden-client-secret bitwarden-master-password hush-keepass-master-password hush-lastpass-master-password hush-backup-key; do
+  printf '%s' 'synthetic' | run_hush set "$name" --pipe >/dev/null 2>&1 || exit 1
+done
 
 : > "$HUSH_KEEPASS_LOG"
 out="$(run_hush sync keepass --init --dry-run --database "$DATABASE" --db-secret kp-db sync-a 2>&1)"; rc=$?
@@ -133,6 +136,7 @@ out="$(run_hush sync keepass --database "$DATABASE" --db-secret kp-db 2>&1)"; rc
 [ "$rc" -eq 0 ] && ok "bulk upsert succeeds" || bad "bulk upsert failed (got: $out)"
 grep -q '^kpxc:edit .*hush/sync-a$' "$HUSH_KEEPASS_LOG" && grep -q '^kpxc:add .*hush/sync-b$' "$HUSH_KEEPASS_LOG" && ok "bulk chooses edit and add" || bad "bulk upsert actions wrong"
 grep -q 'hush/kp-db$' "$HUSH_KEEPASS_LOG" && bad "database secret was synced" || ok "database secret is always excluded"
+grep -Eq 'bitwarden-client|master-password|hush-backup-key' "$HUSH_KEEPASS_LOG" && bad "bulk synced a protected secret" || ok "auth and recovery names stay local"
 
 : > "$HUSH_KEEPASS_LOG"
 out="$(run_hush sync keepass --database "$DATABASE" --db-secret kp-db missing-name 2>&1)"; rc=$?

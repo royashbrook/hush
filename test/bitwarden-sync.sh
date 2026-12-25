@@ -126,6 +126,9 @@ printf '%s' 'CLIENT-ID-NEVER-SYNC' | run_hush set bitwarden-client-id --pipe >/d
 printf '%s' 'CLIENT-SECRET-NEVER-SYNC' | run_hush set bitwarden-client-secret --pipe >/dev/null 2>&1
 printf '%s' 'MASTER-NEVER-SYNC' | run_hush set bitwarden-master-password --pipe >/dev/null 2>&1
 printf '%s' 'LOCAL-ONLY' | run_hush set local-only --pipe >/dev/null 2>&1
+for name in hush-keepass-master-password hush-lastpass-master-password hush-backup-key; do
+  printf '%s' 'synthetic' | run_hush set "$name" --pipe >/dev/null 2>&1 || exit 1
+done
 
 : > "$HUSH_BW_LOG"; : > "$HUSH_SECURITY_LOG"
 out="$(run_hush sync bitwarden --dry-run sync-a 2>&1)"; rc=$?
@@ -155,10 +158,11 @@ out="$(run_hush sync bitwarden sync-a 2>&1)"; rc=$?
 out="$(run_hush sync bitwarden sync-b 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && grep -q '^bw:create item$' "$HUSH_BW_LOG" && ok "missing item is created" || bad "create failed (got: $out)"
 
-: > "$HUSH_BW_LOG"
+: > "$HUSH_BW_LOG"; : > "$HUSH_SECURITY_LOG"
 out="$(run_hush sync bitwarden --exclude local-only 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && ok "bulk sync with exclusion succeeds" || bad "bulk sync failed (got: $out)"
 printf '%s' "$out" | grep -Eq 'bitwarden-client|bitwarden-master|local-only' && bad "auth or excluded name was selected" || ok "auth defaults and explicit exclusions stay local"
+grep -Eq 'bitwarden-client|master-password|hush-backup-key|local-only' "$HUSH_SECURITY_LOG" && bad "bulk fetched a protected secret" || ok "auth, recovery and excluded names stay local"
 
 : > "$HUSH_BW_LOG"
 out="$(run_hush sync bitwarden sync-a does-not-exist 2>&1)"; rc=$?
